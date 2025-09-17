@@ -15,13 +15,13 @@ NC='\033[0m' # No Color
 # Configuration
 OS_IMAGE_NAME=dstack-nvidia-dev-0.5.4.1
 OS_IMAGE_URL="http://zgo.kvin.wang:8080/images/$OS_IMAGE_NAME.tar.gz"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KEY_PROVIDER_DIR="$SCRIPT_DIR/key-provider"
-SCRIPTS_DIR="$SCRIPT_DIR/scripts"
-RUN_DIR="$SCRIPT_DIR/run"
+THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KEY_PROVIDER_DIR="$THIS_DIR/key-provider"
+SCRIPTS_DIR="$THIS_DIR/scripts"
+RUN_DIR="$THIS_DIR/run"
 VMS_DIR="$RUN_DIR/vms"
 IMAGE_DIR="$RUN_DIR/images"
-INIT_SCRIPT="$SCRIPTS_DIR/app/pre_launch_script.sh"
+INIT_SCRIPT="$THIS_DIR/app/pre_launch_script.sh"
 
 # Logging functions
 log_info() {
@@ -304,7 +304,7 @@ new_cvm() {
     fi
     
     # Hardcoded values
-    local compose_file="$SCRIPT_DIR/app/docker-compose.yml"
+    local compose_file="$THIS_DIR/app/docker-compose.yml"
     local lkp_args="--local-key-provider"
     local numa_args=""  # pin_numa: false
     local hugepages_args=""  # hugepages: false
