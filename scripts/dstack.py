@@ -252,7 +252,9 @@ class DStackManager:
                 "secure_time": False,
             }
             if args.init_script:
-                app_compose['pre_launch_script'] = open(args.init_script, 'r').read()
+                app_compose['init_script'] = open(args.init_script, 'r').read()
+            if args.pre_launch_script:
+                app_compose['pre_launch_script'] = open(args.pre_launch_script, 'r').read()
             with open(os.path.join(shared_dir, 'app-compose.json'), 'w') as f:
                 json.dump(app_compose, f, indent=4)
             # Read image metadata and create config.json
@@ -261,6 +263,10 @@ class DStackManager:
                 update_guest_config(os.path.join(shared_dir, '.sys-config.json'), {
                     "docker_registry": self.config.docker_registry,
                 })
+
+            # Handle env file if provided
+            if args.env_file:
+                self._write_user_config(shared_dir, args.env_file)
 
             # Create VM manifest
             memory = self._convert_memory_to_mb(str(args.memory))
@@ -303,6 +309,35 @@ class DStackManager:
         except Exception as e:
             logger.error(f"Failed to setup instance: {str(e)}")
             raise
+
+    def _write_user_config(self, shared_dir: str, env_file_path: str) -> None:
+        """Write user-config.json with env file content."""
+        if not os.path.isfile(env_file_path):
+            raise FileNotFoundError(f"Env file not found: {env_file_path}")
+        
+        with open(env_file_path, 'r', encoding='utf-8') as f:
+            env_content = f.read()
+        
+        user_config_path = os.path.join(shared_dir, '.user-config')
+        user_config = {}
+        
+        # Load existing user-config.json if it exists
+        if os.path.exists(user_config_path):
+            try:
+                with open(user_config_path, 'r', encoding='utf-8') as f:
+                    user_config = json.load(f)
+            except (json.JSONDecodeError, IOError):
+                logger.warning(f"Could not read existing {user_config_path}, creating new one")
+                user_config = {}
+        
+        # Add env file content
+        user_config['env_file'] = env_content
+        
+        # Write updated user-config.json
+        with open(user_config_path, 'w', encoding='utf-8') as f:
+            json.dump(user_config, f, indent=4)
+        
+        logger.info(f"Env file content written to {user_config_path}")
 
     @staticmethod
     def collect_all_gpus() -> dict:
@@ -817,6 +852,10 @@ def main():
                               action='store_true', help='Enable local key provider')
     setup_parser.add_argument(
         '--init-script', type=str, help='Init script path')
+    setup_parser.add_argument(
+        '--pre-launch-script', type=str, help='Pre-launch script path')
+    setup_parser.add_argument(
+        '--env-file', type=str, help='Path to .env file to embed into vmdir/shared/user-config.json')
     setup_parser.add_argument(
         '--pin-numa', action='store_true', help='Pin vCPUs to NUMA node')
     setup_parser.add_argument(

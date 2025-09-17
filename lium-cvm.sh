@@ -21,7 +21,9 @@ SCRIPTS_DIR="$THIS_DIR/scripts"
 RUN_DIR="$THIS_DIR/run"
 VMS_DIR="$RUN_DIR/vms"
 IMAGE_DIR="$RUN_DIR/images"
-INIT_SCRIPT="$THIS_DIR/app/pre_launch_script.sh"
+INIT_SCRIPT="$THIS_DIR/app/init_script.sh"
+PRE_LAUNCH_SCRIPT="$THIS_DIR/app/pre_launch_script.sh"
+PORT_BIND_IP=0.0.0.0
 
 # Logging functions
 log_info() {
@@ -224,70 +226,22 @@ new_cvm() {
     local cvm_name="$1"
     
     if [ -z "$cvm_name" ]; then
-        echo "Usage: $0 new <cvm_name> [options]"
-        echo "Options:"
-        echo "  --vcpus <num>           Number of vCPUs (default: 4)"
-        echo "  --memory <size>         Memory size, e.g. 4G, 8G (default: 4G)"
-        echo "  --disk <size>           Disk size, e.g. 20G, 50G (default: 20G)"
-        echo "  --gpu <devices>         GPU devices: 'all' or comma-separated list (default: none)"
-        echo "  --port <mapping>        Port mapping: protocol:host_port:guest_port (can be used multiple times)"
+        echo "Usage: $0 new <cvm_name>"
+        echo
+        echo "Configuration is read from .env file. Copy .env.example to .env and edit as needed."
         echo
         echo "Examples:"
-        echo "  $0 new my-cvm --vcpus 8 --memory 16G --disk 50G"
-        echo "  $0 new gpu-cvm --gpu all --vcpus 16 --memory 32G"
-        echo "  $0 new web-cvm --port tcp:8080:80 --port tcp:8443:443"
+        echo "  $0 new my-cvm"
+        echo "  $0 new gpu-cvm"
+        echo "  $0 new web-cvm"
         echo
         echo "Note: OS image will be automatically downloaded to $IMAGE_DIR if not present"
         return 1
     fi
     
-    # Default values
-    local vcpus="4"
-    local memory="4G"
-    local disk="20G"
-    local gpu_args=""
-    local port_args=""
+    # Configuration from .env file
+    local env_file=".env"
     local image_path="$IMAGE_DIR/$OS_IMAGE_NAME"  # Path to specific OS image
-    
-    # Parse arguments
-    shift
-    while [[ $# -gt 0 ]]; do
-        case $1 in
-            --vcpus)
-                vcpus="$2"
-                shift 2
-                ;;
-            --memory)
-                memory="$2"
-                shift 2
-                ;;
-            --disk)
-                disk="$2"
-                shift 2
-                ;;
-            --gpu)
-                local gpu_input="$2"
-                if [ "$gpu_input" = "all" ]; then
-                    gpu_args="--gpu all"
-                else
-                    # Parse comma-separated GPU list
-                    IFS=',' read -ra GPUS <<< "$gpu_input"
-                    for gpu in "${GPUS[@]}"; do
-                        gpu_args="$gpu_args --gpu $(echo $gpu | xargs)"
-                    done
-                fi
-                shift 2
-                ;;
-            --port)
-                port_args="$port_args --port $2"
-                shift 2
-                ;;
-            *)
-                log_error "Unknown option: $1"
-                return 1
-                ;;
-        esac
-    done
     
     log_info "Creating new CVM: $cvm_name"
     
@@ -306,13 +260,93 @@ new_cvm() {
     # Hardcoded values
     local compose_file="$THIS_DIR/app/docker-compose.yml"
     local lkp_args="--local-key-provider"
-    local numa_args=""  # pin_numa: false
-    local hugepages_args=""  # hugepages: false
     
     # Validate required files/directories
     if [ ! -f "$compose_file" ]; then
         log_error "Docker Compose file not found: $compose_file"
         return 1
+    fi
+    
+    # Check if .env file exists and load configuration
+    if ! [ -f "$env_file" ]; then
+        log_error "Env file not found: $env_file"
+        log_info "You can run 'cp .env.example .env' and edit it"
+        return 1
+    fi
+    
+    # Source .env file to load configuration
+    set -a  # automatically export all variables
+    source "$env_file"
+    set +a  # disable automatic export
+    
+    # Set configuration from environment variables
+    local vcpus="${CVM_VCPUS:-4}"
+    local memory="${CVM_MEMORY:-4G}"
+    local disk="${CVM_DISK:-20G}"
+    local gpu_args=""
+    local port_args=""
+    
+    # Configure GPU from environment
+    if [ -n "$CVM_GPUS" ]; then
+        if [ "$CVM_GPUS" = "all" ]; then
+            gpu_args="--gpu all"
+        else
+            # Parse comma-separated GPU list
+            IFS=',' read -ra GPUS <<< "$CVM_GPUS"
+            for gpu in "${GPUS[@]}"; do
+                gpu_args="$gpu_args --gpu $(echo $gpu | xargs)"
+            done
+        fi
+    fi
+    # Compute CVM_PORT from RENTING_PORT_MAPPINGS or RENTING_PORT_RANGE
+    local computed_ports="tcp:$PORT_BIND_IP:$SSH_PUBLIC_PORT:$SSH_PORT,tcp:$PORT_BIND_IP:$EXTERNAL_PORT:$EXTERNAL_PORT"
+    
+    if [ -n "$RENTING_PORT_MAPPINGS" ]; then
+        # Parse RENTING_PORT_MAPPINGS: "[[46681, 56681], [46682, 56682]]"
+        # Extract port pairs and create tcp mappings
+        local mappings=$(echo "$RENTING_PORT_MAPPINGS" | sed 's/\[\[//g' | sed 's/\]\]//g' | sed 's/\], \[/|/g')
+        IFS='|' read -ra PORT_PAIRS <<< "$mappings"
+        for pair in "${PORT_PAIRS[@]}"; do
+            IFS=',' read -ra PORTS <<< "$pair"
+            if [ ${#PORTS[@]} -eq 2 ]; then
+                local internal_port=$(echo "${PORTS[0]}" | xargs)
+                local external_port=$(echo "${PORTS[1]}" | xargs)
+                if [ -n "$computed_ports" ]; then
+                    computed_ports="$computed_ports,tcp:$PORT_BIND_IP:$external_port:$internal_port"
+                else
+                    computed_ports="tcp:$PORT_BIND_IP:$external_port:$internal_port"
+                fi
+            fi
+        done
+    elif [ -n "$RENTING_PORT_RANGE" ]; then
+        # Parse RENTING_PORT_RANGE: "40000-65535" or "9001,9002,9003"
+        if [[ "$RENTING_PORT_RANGE" == *"-"* ]]; then
+            log_error "Range format is not supported"
+            return 1
+        else
+            # Comma-separated format: "9001,9002,9003"
+            IFS=',' read -ra PORTS <<< "$RENTING_PORT_RANGE"
+            for port in "${PORTS[@]}"; do
+                port=$(echo "$port" | xargs)
+                if [ -n "$computed_ports" ]; then
+                    computed_ports="$computed_ports,tcp:$PORT_BIND_IP:$port:$port"
+                else
+                    computed_ports="tcp:$PORT_BIND_IP:$port:$port"
+                fi
+            done
+        fi
+    else
+        log_error "Neither RENTING_PORT_MAPPINGS nor RENTING_PORT_RANGE is configured in .env file"
+        log_info "Please configure one of these variables to define available ports for CVM"
+        return 1
+    fi
+    
+    # Convert computed ports to port_args
+    if [ -n "$computed_ports" ]; then
+        IFS=',' read -ra PORT_LIST <<< "$computed_ports"
+        for port in "${PORT_LIST[@]}"; do
+            port_args="$port_args --port $(echo $port | xargs)"
+        done
     fi
     
     # Display configuration
@@ -323,9 +357,6 @@ new_cvm() {
     echo "  vCPUs: $vcpus"
     echo "  Memory: $memory"
     echo "  Disk: $disk"
-    echo "  Local Key Provider: enabled"
-    echo "  Pin NUMA: disabled"
-    echo "  Hugepages: disabled"
     if [ -n "$gpu_args" ]; then
         echo "  GPU args: $gpu_args"
     fi
@@ -336,15 +367,26 @@ new_cvm() {
     
     # Ensure VMs directory exists
     mkdir -p "$VMS_DIR"
+
     
     # Build the command
-    local cmd="python3 $SCRIPTS_DIR/dstack.py new '$compose_file' --init-script '$INIT_SCRIPT' --dir '$VMS_DIR/$cvm_name' --image '$image_path' --vcpus $vcpus --memory $memory --disk $disk $gpu_args $port_args $lkp_args $numa_args $hugepages_args"
+    python3 $SCRIPTS_DIR/dstack.py new "$compose_file" \
+        --init-script "$INIT_SCRIPT" \
+        --pre-launch-script "$PRE_LAUNCH_SCRIPT" \
+        --dir "$VMS_DIR/$cvm_name" \
+        --image "$image_path" \
+        --vcpus "$vcpus" \
+        --memory "$memory" \
+        --disk "$disk" \
+        --env-file "$env_file" \
+        $gpu_args \
+        $port_args \
+        $lkp_args
     
-    log_info "Executing: $cmd"
-    
-    # Execute the command
-    if eval "$cmd"; then
+    if [ $? -eq 0 ]; then
         log_success "CVM '$cvm_name' created successfully at $VMS_DIR/$cvm_name"
+        MY_IP=$(curl -s ifconfig.me)
+        log_success "Executor endpoint: $MY_IP:$EXTERNAL_PORT"
     else
         log_error "Failed to create CVM '$cvm_name'"
         return 1
@@ -457,26 +499,22 @@ show_help() {
     echo "Commands:"
     echo "  check                     Check if required software is installed"
     echo "  download                  Download and extract the OS image"
-    echo "  new <name> [options]      Create a new CVM with CLI options"
+    echo "  new <name>                Create a new CVM using .env configuration"
     echo "  run <name> [--dry-run]    Run the specified CVM"
     echo "  list                      List available CVMs"
     echo "  lsgpu                     List available GPUs"
     echo "  help                      Show this help message"
     echo
-    echo "Create Options:"
-    echo "  --vcpus <num>            Number of vCPUs (default: 4)"
-    echo "  --memory <size>          Memory size, e.g. 4G, 8G (default: 4G)"
-    echo "  --disk <size>            Disk size, e.g. 20G, 50G (default: 20G)"
-    echo "  --gpu <devices>          GPU devices: 'all' or comma-separated list"
-    echo "  --port <mapping>         Port mapping: protocol:host_port:guest_port"
+    echo "Configuration:"
+    echo "  All CVM settings are configured via .env file"
+    echo "  Copy .env.example to .env and edit the CVM_* variables"
     echo
     echo "Examples:"
     echo "  $0 check"
     echo "  $0 download"
     echo "  $0 new my-cvm"
-    echo "  $0 new my-cvm --vcpus 8 --memory 16G --disk 50G"
-    echo "  $0 new gpu-cvm --gpu all --vcpus 16 --memory 32G"
-    echo "  $0 new web-cvm --port tcp:8080:80 --port tcp:8443:443"
+    echo "  $0 new gpu-cvm"
+    echo "  $0 new web-cvm"
     echo "  $0 run my-cvm"
     echo "  $0 run my-cvm --dry-run"
     echo "  $0 list"

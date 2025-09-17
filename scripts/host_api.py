@@ -65,6 +65,9 @@ class QuoteHandler(BaseHTTPRequestHandler):
         self.config = config
         super().__init__(*args, **kwargs)
 
+    def log_message(self, format, *args):
+        pass
+
     def do_POST(self):
         parsed_path = urllib.parse.urlparse(self.path)
 
