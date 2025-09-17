@@ -251,6 +251,8 @@ class DStackManager:
                 "local_key_provider_enabled": args.local_key_provider,
                 "secure_time": False,
             }
+            if args.init_script:
+                app_compose['pre_launch_script'] = open(args.init_script, 'r').read()
             with open(os.path.join(shared_dir, 'app-compose.json'), 'w') as f:
                 json.dump(app_compose, f, indent=4)
             # Read image metadata and create config.json
@@ -276,7 +278,7 @@ class DStackManager:
                 gpus = {
                     "attach_mode": "listed",
                     "gpus": [
-                        {"slot": gpu} for gpu in args.gpu
+                        {"slot": gpu} for gpu in args.gpu or []
                     ]
                 }
             gpus = self.resolve_gpus(gpus)
@@ -813,6 +815,8 @@ def main():
                               help='Port mapping in format: protocol[:address]:from:to')
     setup_parser.add_argument('--local-key-provider', '--lkp',
                               action='store_true', help='Enable local key provider')
+    setup_parser.add_argument(
+        '--init-script', type=str, help='Init script path')
     setup_parser.add_argument(
         '--pin-numa', action='store_true', help='Pin vCPUs to NUMA node')
     setup_parser.add_argument(

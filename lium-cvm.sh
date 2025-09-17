@@ -13,12 +13,15 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Configuration
-OS_IMAGE_URL="http://zgo.kvin.wang:8080/images/dstack-nvidia-dev-0.5.4.1.tar.gz"
+OS_IMAGE_NAME=dstack-nvidia-dev-0.5.4.1
+OS_IMAGE_URL="http://zgo.kvin.wang:8080/images/$OS_IMAGE_NAME.tar.gz"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KEY_PROVIDER_DIR="$SCRIPT_DIR/key-provider"
 SCRIPTS_DIR="$SCRIPT_DIR/scripts"
-VMS_DIR="$SCRIPT_DIR/vms"
-DEFAULT_IMAGE_DIR="$SCRIPT_DIR/images"
+RUN_DIR="$SCRIPT_DIR/run"
+VMS_DIR="$RUN_DIR/vms"
+IMAGE_DIR="$RUN_DIR/images"
+INIT_SCRIPT="$SCRIPTS_DIR/app/pre_launch_script.sh"
 
 # Logging functions
 log_info() {
@@ -54,19 +57,18 @@ container_running() {
 
 # Function to download and extract OS image
 download_os_image() {
-    local images_dir="$SCRIPT_DIR/images"
-    local temp_file="/tmp/dstack-os-image.tar.gz"
+    local temp_file="/tmp/dstack-os-image-$$.tar.gz"
     
     # Check if images directory already exists and has content
-    if [ -d "$images_dir" ] && [ -n "$(find "$images_dir" -name "*.img" -o -name "metadata.json" 2>/dev/null)" ]; then
-        log_info "OS image already exists in $images_dir"
+    if [ -d "$IMAGE_DIR" ] && [ -n "$(find "$IMAGE_DIR/$OS_IMAGE_NAME/" -name "*.img" -o -name "metadata.json" 2>/dev/null)" ]; then
+        log_info "OS image already exists in $IMAGE_DIR"
         return 0
     fi
     
     log_info "Downloading DStack OS image from $OS_IMAGE_URL"
     
     # Create images directory
-    mkdir -p "$images_dir"
+    mkdir -p "$IMAGE_DIR"
     
     # Download the image
     if command_exists wget; then
@@ -89,8 +91,8 @@ download_os_image() {
     fi
     
     # Extract the image
-    log_info "Extracting OS image to $images_dir"
-    if tar -xzf "$temp_file" -C "$images_dir" --strip-components=1; then
+    log_info "Extracting OS image to $IMAGE_DIR"
+    if tar -xzf "$temp_file" -C "$IMAGE_DIR"; then
         log_success "OS image extracted successfully"
         rm -f "$temp_file"
     else
@@ -185,10 +187,10 @@ check_requirements() {
     
     # Check dstack-os-image
     log_info "Checking dstack-os-image..."
-    if [ -d "$DEFAULT_IMAGE_DIR" ] && [ -n "$(find "$DEFAULT_IMAGE_DIR" -name "*.img" -o -name "metadata.json" 2>/dev/null)" ]; then
-        log_success "DStack OS images found in $DEFAULT_IMAGE_DIR"
+    if [ -d "$IMAGE_DIR" ] && [ -n "$(find "$IMAGE_DIR/$OS_IMAGE_NAME/" -name "*.img" -o -name "metadata.json" 2>/dev/null)" ]; then
+        log_success "DStack OS images found in $IMAGE_DIR"
     else
-        log_warning "DStack OS images not found in $DEFAULT_IMAGE_DIR"
+        log_warning "DStack OS images not found in $IMAGE_DIR"
         log_info "You can download images or specify custom image path when creating CVMs"
     fi
     
@@ -218,11 +220,11 @@ check_requirements() {
 }
 
 # Create command - create new CVM using CLI arguments
-create_cvm() {
+new_cvm() {
     local cvm_name="$1"
     
     if [ -z "$cvm_name" ]; then
-        echo "Usage: $0 create <cvm_name> [options]"
+        echo "Usage: $0 new <cvm_name> [options]"
         echo "Options:"
         echo "  --vcpus <num>           Number of vCPUs (default: 4)"
         echo "  --memory <size>         Memory size, e.g. 4G, 8G (default: 4G)"
@@ -231,11 +233,11 @@ create_cvm() {
         echo "  --port <mapping>        Port mapping: protocol:host_port:guest_port (can be used multiple times)"
         echo
         echo "Examples:"
-        echo "  $0 create my-cvm --vcpus 8 --memory 16G --disk 50G"
-        echo "  $0 create gpu-cvm --gpu all --vcpus 16 --memory 32G"
-        echo "  $0 create web-cvm --port tcp:8080:80 --port tcp:8443:443"
+        echo "  $0 new my-cvm --vcpus 8 --memory 16G --disk 50G"
+        echo "  $0 new gpu-cvm --gpu all --vcpus 16 --memory 32G"
+        echo "  $0 new web-cvm --port tcp:8080:80 --port tcp:8443:443"
         echo
-        echo "Note: OS image will be automatically downloaded to ./images/ if not present"
+        echo "Note: OS image will be automatically downloaded to $IMAGE_DIR if not present"
         return 1
     fi
     
@@ -245,7 +247,7 @@ create_cvm() {
     local disk="20G"
     local gpu_args=""
     local port_args=""
-    local image_path="$SCRIPT_DIR/images"  # Hardcoded to ./images/
+    local image_path="$IMAGE_DIR/$OS_IMAGE_NAME"  # Path to specific OS image
     
     # Parse arguments
     shift
@@ -302,7 +304,7 @@ create_cvm() {
     fi
     
     # Hardcoded values
-    local compose_file="$SCRIPT_DIR/docker-compose.yml"
+    local compose_file="$SCRIPT_DIR/app/docker-compose.yml"
     local lkp_args="--local-key-provider"
     local numa_args=""  # pin_numa: false
     local hugepages_args=""  # hugepages: false
@@ -336,7 +338,7 @@ create_cvm() {
     mkdir -p "$VMS_DIR"
     
     # Build the command
-    local cmd="python3 $SCRIPTS_DIR/dstack.py new '$compose_file' --dir '$VMS_DIR/$cvm_name' --image '$image_path' --vcpus $vcpus --memory $memory --disk $disk $gpu_args $port_args $lkp_args $numa_args $hugepages_args"
+    local cmd="python3 $SCRIPTS_DIR/dstack.py new '$compose_file' --init-script '$INIT_SCRIPT' --dir '$VMS_DIR/$cvm_name' --image '$image_path' --vcpus $vcpus --memory $memory --disk $disk $gpu_args $port_args $lkp_args $numa_args $hugepages_args"
     
     log_info "Executing: $cmd"
     
@@ -421,6 +423,12 @@ run_cvm() {
     fi
 }
 
+# List available GPUs
+list_gpus() {
+    log_info "Available GPUs:"
+    python3 "$SCRIPTS_DIR/dstack.py" lsgpu
+}
+
 # List available CVMs
 list_cvms() {
     log_info "Available CVMs:"
@@ -449,10 +457,11 @@ show_help() {
     echo "Commands:"
     echo "  check                     Check if required software is installed"
     echo "  download                  Download and extract the OS image"
-    echo "  create <name> [options]   Create a new CVM with CLI options"
-    echo "  run <name> [--dry-run]   Run the specified CVM"
-    echo "  list                     List available CVMs"
-    echo "  help                     Show this help message"
+    echo "  new <name> [options]      Create a new CVM with CLI options"
+    echo "  run <name> [--dry-run]    Run the specified CVM"
+    echo "  list                      List available CVMs"
+    echo "  lsgpu                     List available GPUs"
+    echo "  help                      Show this help message"
     echo
     echo "Create Options:"
     echo "  --vcpus <num>            Number of vCPUs (default: 4)"
@@ -464,20 +473,14 @@ show_help() {
     echo "Examples:"
     echo "  $0 check"
     echo "  $0 download"
-    echo "  $0 create my-cvm"
-    echo "  $0 create my-cvm --vcpus 8 --memory 16G --disk 50G"
-    echo "  $0 create gpu-cvm --gpu all --vcpus 16 --memory 32G"
-    echo "  $0 create web-cvm --port tcp:8080:80 --port tcp:8443:443"
+    echo "  $0 new my-cvm"
+    echo "  $0 new my-cvm --vcpus 8 --memory 16G --disk 50G"
+    echo "  $0 new gpu-cvm --gpu all --vcpus 16 --memory 32G"
+    echo "  $0 new web-cvm --port tcp:8080:80 --port tcp:8443:443"
     echo "  $0 run my-cvm"
     echo "  $0 run my-cvm --dry-run"
     echo "  $0 list"
-    echo
-    echo "Hardcoded Settings:"
-    echo "  - Docker Compose: ./docker-compose.yml"
-    echo "  - OS Image: Auto-downloaded to ./images/"
-    echo "  - Local Key Provider: enabled"
-    echo "  - Pin NUMA: disabled"
-    echo "  - Hugepages: disabled"
+    echo "  $0 lsgpu"
 }
 
 # Main script logic
@@ -494,14 +497,18 @@ case "$1" in
             exit 1
         fi
         ;;
-    "create")
-        create_cvm "$@"
+    "new")
+        shift
+        new_cvm "$@"
         ;;
     "run")
         run_cvm "$2" "$3"
         ;;
     "list")
         list_cvms
+        ;;
+    "lsgpu")
+        list_gpus
         ;;
     "help"|"-h"|"--help")
         show_help
