@@ -6,7 +6,6 @@ import logging
 import os
 import random
 import re
-import string
 import subprocess
 import uuid
 import configparser
@@ -14,13 +13,11 @@ import host_api
 import threading
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
-from typing import List, Dict, Optional
+from typing import Dict, Optional
 from functools import reduce
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -61,13 +58,13 @@ def merge_dicts(*dicts):
 def test_merge_dicts():
     assert merge_dicts({"a": 1}, {"b": 2}) == {"a": 1, "b": 2}
     assert merge_dicts({"a": 1}, {"a": 2}) == {"a": 2}
-    assert merge_dicts({"a": {"b": 1}}, {"a": {"c": 2}}) == {
-        "a": {"b": 1, "c": 2}}
+    assert merge_dicts({"a": {"b": 1}}, {"a": {"c": 2}}) == {"a": {"b": 1, "c": 2}}
     assert merge_dicts({"a": {"b": 1}}, {"a": {"b": 2}}) == {"a": {"b": 2}}
     assert merge_dicts({"a": {"b": 1}}, {"a": {"b": 2}, "c": 3}) == {
-        "a": {"b": 2}, "c": 3}
-    assert merge_dicts({"a": 1}, {"b": 2}, {"c": 3}) == {
-        "a": 1, "b": 2, "c": 3}
+        "a": {"b": 2},
+        "c": 3,
+    }
+    assert merge_dicts({"a": 1}, {"b": 2}, {"c": 3}) == {"a": 1, "b": 2, "c": 3}
     assert merge_dicts({"a": 1}, {"a": 2}, {"c": 3}) == {"a": 2, "c": 3}
 
 
@@ -118,10 +115,10 @@ def update_guest_config(config_file: str, data: Dict):
     if not os.path.exists(config_file):
         config = {}
     else:
-        with open(config_file, 'r') as f:
+        with open(config_file, "r") as f:
             config = json.load(f)
     config.update(data)
-    with open(config_file, 'w') as f:
+    with open(config_file, "w") as f:
         json.dump(config, f, indent=4)
 
 
@@ -141,45 +138,54 @@ class QemuConfig:
 
 
 def gen_vm_config(vm_dir, host_port, manifest=None, os_image_hash=None):
-    shared_dir = os.path.join(vm_dir, 'shared')
-    for filename in ['config.json', '.sys-config.json']:
+    shared_dir = os.path.join(vm_dir, "shared")
+    for filename in ["config.json", ".sys-config.json"]:
         config_file = os.path.join(shared_dir, filename)
-        update_guest_config(config_file, {
-            "host_api_url": f"http://10.0.2.2:{host_port}/api",
-            "host_vsock_port": host_port
-        })
+        update_guest_config(
+            config_file,
+            {
+                "host_api_url": f"http://10.0.2.2:{host_port}/api",
+                "host_vsock_port": host_port,
+            },
+        )
         if manifest:
             # Calculate GPU and NVSwitch counts from manifest
-            gpus_cfg = manifest.get('gpus') or {}
-            num_gpus = len(gpus_cfg.get('gpus') or [])
-            num_nvswitches = len(gpus_cfg.get('bridges') or [])
+            gpus_cfg = manifest.get("gpus") or {}
+            num_gpus = len(gpus_cfg.get("gpus") or [])
+            num_nvswitches = len(gpus_cfg.get("bridges") or [])
 
             qemu_cfg = QemuConfig()
-            update_guest_config(config_file, {
-                "vm_config": json.dumps({
-                    "os_image_hash": os_image_hash,
-                    "cpu_count": manifest['vcpu'],
-                    "memory_size": manifest['memory'] * 1024 * 1024,
-                    "qemu_single_pass_add_pages": qemu_cfg.single_pass_add_pages,
-                    "pic": qemu_cfg.pic,
-                    "pci_hole64_size": qemu_cfg.pci_hole64_size,
-                    "num_gpus": num_gpus,
-                    "num_nvswitches": num_nvswitches,
-                    "hugepages": False,
-                    "hotplug_off": qemu_cfg.hotplug_off,
-                })
-            })
+            update_guest_config(
+                config_file,
+                {
+                    "vm_config": json.dumps(
+                        {
+                            "os_image_hash": os_image_hash,
+                            "cpu_count": manifest["vcpu"],
+                            "memory_size": manifest["memory"] * 1024 * 1024,
+                            "qemu_single_pass_add_pages": qemu_cfg.single_pass_add_pages,
+                            "pic": qemu_cfg.pic,
+                            "pci_hole64_size": qemu_cfg.pci_hole64_size,
+                            "num_gpus": num_gpus,
+                            "num_nvswitches": num_nvswitches,
+                            "hugepages": False,
+                            "hotplug_off": qemu_cfg.hotplug_off,
+                        }
+                    )
+                },
+            )
 
 
 @dataclass
 class DStackConfig:
     """Configuration for DStack client."""
+
     docker_registry: Optional[str] = None
-    default_image_name: str = ''
-    qemu_path: str = 'qemu-system-x86_64'
+    default_image_name: str = ""
+    qemu_path: str = "qemu-system-x86_64"
 
     @classmethod
-    def load(cls) -> 'DStackConfig':
+    def load(cls) -> "DStackConfig":
         """Load configuration from file."""
         cfgs = load_configs_merged(generate_config_paths())
 
@@ -187,17 +193,17 @@ class DStackConfig:
             if section in cfgs and key in cfgs[section]:
                 return cfgs[section][key]
             return fallback
+
         me = cls()
-        me.docker_registry = cfg_get('docker', 'registry', cls.docker_registry)
-        me.default_image_name = cfg_get(
-            'image', 'default', cls.default_image_name)
-        me.qemu_path = cfg_get('qemu', 'path', cls.qemu_path)
+        me.docker_registry = cfg_get("docker", "registry", cls.docker_registry)
+        me.default_image_name = cfg_get("image", "default", cls.default_image_name)
+        me.qemu_path = cfg_get("qemu", "path", cls.qemu_path)
         return me
 
 
 class DStackManager:
     def __init__(self):
-        self.run_path = os.path.abspath(os.getenv('RUN_PATH', './vms'))
+        self.run_path = os.path.abspath(os.getenv("RUN_PATH", "./vms"))
         self.config = DStackConfig.load()
 
     def _generate_instance_id(self) -> str:
@@ -208,7 +214,7 @@ class DStackManager:
         """Read and validate compose file."""
         if not os.path.isfile(compose_file):
             raise FileNotFoundError(f"Compose file not found: {compose_file}")
-        with open(compose_file, 'r') as f:
+        with open(compose_file, "r") as f:
             return f.read()
 
     def _create_directories(self, work_dir: str) -> tuple[str, str]:
@@ -216,26 +222,26 @@ class DStackManager:
         if os.path.exists(work_dir):
             raise FileExistsError(f"The instance already exists at {work_dir}")
 
-        shared_dir = os.path.join(work_dir, 'shared')
-        certs_dir = os.path.join(shared_dir, 'certs')
+        shared_dir = os.path.join(work_dir, "shared")
+        certs_dir = os.path.join(shared_dir, "certs")
         os.makedirs(shared_dir, exist_ok=True)
         os.makedirs(certs_dir, exist_ok=True)
         return shared_dir, certs_dir
 
     def _convert_memory_to_mb(self, memory: str) -> int:
         """Convert memory string to MB."""
-        if memory.upper().endswith('T'):
+        if memory.upper().endswith("T"):
             return int(memory[:-1]) * 1024 * 1024
-        if memory.upper().endswith('G'):
+        if memory.upper().endswith("G"):
             return int(memory[:-1]) * 1024
-        if memory.upper().endswith('M'):
+        if memory.upper().endswith("M"):
             return int(memory[:-1])
         return int(memory)
 
     def _parse_port_mapping(self, port_str: str) -> dict:
         """Parse port mapping string in format 'protocol[:address]:from:to'."""
         try:
-            parts = port_str.split(':')
+            parts = port_str.split(":")
             if len(parts) == 3:
                 proto, from_port, to_port = parts
                 address = "127.0.0.1"  # default to localhost
@@ -243,13 +249,14 @@ class DStackManager:
                 proto, address, from_port, to_port = parts
             else:
                 raise ValueError(
-                    "Invalid port mapping format. Use 'protocol[:address]:from:to'")
+                    "Invalid port mapping format. Use 'protocol[:address]:from:to'"
+                )
 
             return {
                 "address": address,
                 "protocol": proto.lower(),
                 "from": int(from_port),
-                "to": int(to_port)
+                "to": int(to_port),
             }
         except ValueError as e:
             raise ValueError(f"Invalid port mapping '{port_str}': {str(e)}")
@@ -258,8 +265,9 @@ class DStackManager:
         """Set up a new instance with the provided configuration."""
         try:
             # Generate instance ID if work_dir not provided
-            instance_id = os.path.basename(
-                args.dir) if args.dir else self._generate_instance_id()
+            instance_id = (
+                os.path.basename(args.dir) if args.dir else self._generate_instance_id()
+            )
             work_dir = args.dir or os.path.join(self.run_path, instance_id)
 
             # Create directories
@@ -280,17 +288,22 @@ class DStackManager:
                 "secure_time": False,
             }
             if args.init_script:
-                app_compose['init_script'] = open(args.init_script, 'r').read()
+                app_compose["init_script"] = open(args.init_script, "r").read()
             if args.pre_launch_script:
-                app_compose['pre_launch_script'] = open(args.pre_launch_script, 'r').read()
-            with open(os.path.join(shared_dir, 'app-compose.json'), 'w') as f:
+                app_compose["pre_launch_script"] = open(
+                    args.pre_launch_script, "r"
+                ).read()
+            with open(os.path.join(shared_dir, "app-compose.json"), "w") as f:
                 json.dump(app_compose, f, indent=4)
             # Read image metadata and create config.json
 
             if self.config.docker_registry:
-                update_guest_config(os.path.join(shared_dir, '.sys-config.json'), {
-                    "docker_registry": self.config.docker_registry,
-                })
+                update_guest_config(
+                    os.path.join(shared_dir, ".sys-config.json"),
+                    {
+                        "docker_registry": self.config.docker_registry,
+                    },
+                )
 
             # Handle env file if provided
             if args.env_file:
@@ -304,16 +317,14 @@ class DStackManager:
                 for port_str in args.port:
                     port_map.append(self._parse_port_mapping(port_str))
 
-            if args.gpu == ['all']:
+            if args.gpu == ["all"]:
                 gpus = {
                     "attach_mode": "all",
                 }
             else:
                 gpus = {
                     "attach_mode": "listed",
-                    "gpus": [
-                        {"slot": gpu} for gpu in args.gpu or []
-                    ]
+                    "gpus": [{"slot": gpu} for gpu in args.gpu or []],
                 }
             gpus = self.resolve_gpus(gpus)
             vm_config = {
@@ -324,13 +335,13 @@ class DStackManager:
                 "memory": memory,
                 "disk_size": disk_size,
                 "image_path": args.image,
-                "image": os.path.basename(args.image.rstrip('/')),
+                "image": os.path.basename(args.image.rstrip("/")),
                 "port_map": port_map,
                 "pin_numa": args.pin_numa,
                 "hugepages": args.hugepages,
-                "created_at_ms": int(datetime.now().timestamp() * 1000)
+                "created_at_ms": int(datetime.now().timestamp() * 1000),
             }
-            with open(os.path.join(work_dir, 'vm-manifest.json'), 'w') as f:
+            with open(os.path.join(work_dir, "vm-manifest.json"), "w") as f:
                 json.dump(vm_config, f, indent=4)
             logger.info(f"Work directory prepared successfully at: {work_dir}")
 
@@ -342,29 +353,31 @@ class DStackManager:
         """Write user-config.json with env file content."""
         if not os.path.isfile(env_file_path):
             raise FileNotFoundError(f"Env file not found: {env_file_path}")
-        
-        with open(env_file_path, 'r', encoding='utf-8') as f:
+
+        with open(env_file_path, "r", encoding="utf-8") as f:
             env_content = f.read()
-        
-        user_config_path = os.path.join(shared_dir, '.user-config')
+
+        user_config_path = os.path.join(shared_dir, ".user-config")
         user_config = {}
-        
+
         # Load existing user-config.json if it exists
         if os.path.exists(user_config_path):
             try:
-                with open(user_config_path, 'r', encoding='utf-8') as f:
+                with open(user_config_path, "r", encoding="utf-8") as f:
                     user_config = json.load(f)
             except (json.JSONDecodeError, IOError):
-                logger.warning(f"Could not read existing {user_config_path}, creating new one")
+                logger.warning(
+                    f"Could not read existing {user_config_path}, creating new one"
+                )
                 user_config = {}
-        
+
         # Add env file content
-        user_config['env_file'] = env_content
-        
+        user_config["env_file"] = env_content
+
         # Write updated user-config.json
-        with open(user_config_path, 'w', encoding='utf-8') as f:
+        with open(user_config_path, "w", encoding="utf-8") as f:
             json.dump(user_config, f, indent=4)
-        
+
         logger.info(f"Env file content written to {user_config_path}")
 
     @staticmethod
@@ -373,8 +386,10 @@ class DStackManager:
         try:
             # Find all NVIDIA GPUs (3D controllers)
             gpu_cmd = subprocess.run(
-                ['lspci', '-d', '10de:', '-nn'],
-                capture_output=True, text=True, check=True
+                ["lspci", "-d", "10de:", "-nn"],
+                capture_output=True,
+                text=True,
+                check=True,
             )
             gpu_output = gpu_cmd.stdout.strip()
 
@@ -382,55 +397,55 @@ class DStackManager:
             bridges = []
 
             # Process each line of output
-            for line in gpu_output.split('\n'):
+            for line in gpu_output.split("\n"):
                 if not line.strip():
                     continue
 
                 slot = line.split()[0]  # Bus:Device.Function
 
                 # Extract device ID from the line
-                match = re.search(r'\[10de:([0-9A-Fa-f]+)\]', line)
+                match = re.search(r"\[10de:([0-9A-Fa-f]+)\]", line)
                 if not match:
                     continue
                 # Check if it's a GPU (3D controller) or NVSwitch (Bridge)
-                if '3D controller' in line:
-                    gpus.append({
-                        "slot": slot,
-                    })
-                elif 'Bridge' in line:
-                    bridges.append({
-                        "slot": slot,
-                    })
+                if "3D controller" in line:
+                    gpus.append(
+                        {
+                            "slot": slot,
+                        }
+                    )
+                elif "Bridge" in line:
+                    bridges.append(
+                        {
+                            "slot": slot,
+                        }
+                    )
 
-            logger.info(
-                f"Found {len(gpus)} GPU(s) and {len(bridges)} NVSwitch(es)")
+            logger.info(f"Found {len(gpus)} GPU(s) and {len(bridges)} NVSwitch(es)")
 
-            return {
-                "attach_mode": "all",
-                "gpus": gpus,
-                "bridges": bridges
-            }
+            return {"attach_mode": "all", "gpus": gpus, "bridges": bridges}
         except subprocess.SubprocessError as e:
             logger.warning(f"Failed to collect GPU information: {str(e)}")
-            return {
-                "attach_mode": "all",
-                "gpus": [],
-                "bridges": []
-            }
+            return {"attach_mode": "all", "gpus": [], "bridges": []}
 
     @staticmethod
     def resolve_gpus(gpus: dict) -> dict:
         """Resolve GPU slots."""
-        match gpus['attach_mode']:
-            case 'listed':
+        match gpus["attach_mode"]:
+            case "listed":
                 return gpus
-            case 'all':
+            case "all":
                 return DStackManager.collect_all_gpus()
             case _:
-                raise ValueError(
-                    f"Invalid GPU attach mode: {gpus['attach_mode']}")
+                raise ValueError(f"Invalid GPU attach mode: {gpus['attach_mode']}")
 
-    def run_instance(self, vm_dir: str, host_port: int, imgdir: Optional[str] = None, dry_run: bool = False) -> None:
+    def run_instance(
+        self,
+        vm_dir: str,
+        host_port: int,
+        imgdir: Optional[str] = None,
+        dry_run: bool = False,
+    ) -> None:
         """Run a VM instance from the specified directory.
 
         Args:
@@ -438,11 +453,11 @@ class DStackManager:
             dry_run: Whether to run in dry run mode
         """
 
-        manifest_path = os.path.join(vm_dir, 'vm-manifest.json')
+        manifest_path = os.path.join(vm_dir, "vm-manifest.json")
         if not os.path.exists(manifest_path):
             raise ValueError(f"VM manifest not found in {vm_dir}")
 
-        with open(manifest_path, 'r') as f:
+        with open(manifest_path, "r") as f:
             manifest = json.load(f)
 
         if dry_run:
@@ -450,87 +465,99 @@ class DStackManager:
             print(json.dumps(manifest, indent=4))
 
         # Get image path and metadata
-        image_path = manifest.get('image_path') or os.path.join(
-            imgdir, manifest['image'])
-        img_metadata_path = os.path.join(image_path, 'metadata.json')
+        image_path = manifest.get("image_path") or os.path.join(
+            imgdir, manifest["image"]
+        )
+        img_metadata_path = os.path.join(image_path, "metadata.json")
 
         if not os.path.exists(img_metadata_path):
-            raise ValueError(
-                f"Image metadata not found at {img_metadata_path}")
+            raise ValueError(f"Image metadata not found at {img_metadata_path}")
 
-        with open(img_metadata_path, 'r') as f:
+        with open(img_metadata_path, "r") as f:
             img_metadata = json.load(f)
 
-        os_image_hash = open(os.path.join(
-            image_path, 'digest.txt'), 'r').read().strip()
+        os_image_hash = open(os.path.join(image_path, "digest.txt"), "r").read().strip()
         gen_vm_config(vm_dir, host_port, manifest, os_image_hash)
 
-        mem_gb = manifest['memory'] // 1024
-        vcpu_count = manifest['vcpu']
-        disk_size = manifest['disk_size']
+        mem_gb = manifest["memory"] // 1024
+        vcpu_count = manifest["vcpu"]
+        disk_size = manifest["disk_size"]
 
-        vda = os.path.join(vm_dir, 'hda.img')
-        config_dir = os.path.join(vm_dir, 'shared')
+        vda = os.path.join(vm_dir, "hda.img")
+        config_dir = os.path.join(vm_dir, "shared")
 
         # Create disk if it doesn't exist
         if not os.path.exists(vda):
-            subprocess.run(['qemu-img', 'create', '-f', 'qcow2',
-                           vda, f"{disk_size}G"], check=True)
+            subprocess.run(
+                ["qemu-img", "create", "-f", "qcow2", vda, f"{disk_size}G"], check=True
+            )
 
         cid = random.randint(1, 10000) + 3
 
         # Prepare QEMU command
         cmd_args = []
-        rootfs_image = os.path.join(image_path, img_metadata['rootfs'])
-        if rootfs_image.endswith('.img.verity'):
-            cmd_args.extend([
-                '-drive', f'file={rootfs_image},if=none,id=virtio-disk0,format=raw',
-                '-device', 'virtio-blk-pci,drive=virtio-disk0',
-            ])
-        elif rootfs_image.endswith('.img'):
-            cmd_args.extend(['-cdrom', rootfs_image])
+        rootfs_image = os.path.join(image_path, img_metadata["rootfs"])
+        if rootfs_image.endswith(".img.verity"):
+            cmd_args.extend(
+                [
+                    "-drive",
+                    f"file={rootfs_image},if=none,id=virtio-disk0,format=raw",
+                    "-device",
+                    "virtio-blk-pci,drive=virtio-disk0",
+                ]
+            )
+        elif rootfs_image.endswith(".img"):
+            cmd_args.extend(["-cdrom", rootfs_image])
         else:
-            raise ValueError(
-                f"Unsupported rootfs image format: {rootfs_image}")
-        cmd_args.extend(['-drive', f'file={vda},if=none,id=virtio-disk1'])
-        cmd_args.extend(['-device', 'virtio-blk-pci,drive=virtio-disk1'])
+            raise ValueError(f"Unsupported rootfs image format: {rootfs_image}")
+        cmd_args.extend(["-drive", f"file={vda},if=none,id=virtio-disk1"])
+        cmd_args.extend(["-device", "virtio-blk-pci,drive=virtio-disk1"])
         qemu_cfg = QemuConfig()
         if qemu_cfg.hotplug_off:
-            cmd_args.extend([
-                '-global',
-                'ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off',
-            ])
+            cmd_args.extend(
+                [
+                    "-global",
+                    "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
+                ]
+            )
         if qemu_cfg.pci_hole64_size > 0:
-            cmd_args.extend([
-                '-global',
-                f'q35-pcihost.pci-hole64-size=0x{qemu_cfg.pci_hole64_size:x}',
-            ])
+            cmd_args.extend(
+                [
+                    "-global",
+                    f"q35-pcihost.pci-hole64-size=0x{qemu_cfg.pci_hole64_size:x}",
+                ]
+            )
 
         # Add network configuration
         port_args = []
-        for port_map in manifest.get('port_map', []):
-            protocol = port_map.get('protocol', 'tcp')
-            bind_address = port_map.get('address', '127.0.0.1')
-            host_port = port_map['from']
-            vm_port = port_map['to']
+        for port_map in manifest.get("port_map", []):
+            protocol = port_map.get("protocol", "tcp")
+            bind_address = port_map.get("address", "127.0.0.1")
+            host_port = port_map["from"]
+            vm_port = port_map["to"]
             port_args.append(
-                f"hostfwd={protocol}:{bind_address}:{host_port}-:{vm_port}")
-        cmd_args.extend([
-            '-device', 'virtio-net-pci,netdev=nic0_td',
-            '-netdev', f"user,id=nic0_td{','+','.join(port_args) if len(port_args) > 0 else ''}"
-        ])
+                f"hostfwd={protocol}:{bind_address}:{host_port}-:{vm_port}"
+            )
+        cmd_args.extend(
+            [
+                "-device",
+                "virtio-net-pci,netdev=nic0_td",
+                "-netdev",
+                f"user,id=nic0_td{',' + ','.join(port_args) if len(port_args) > 0 else ''}",
+            ]
+        )
 
         # Handle GPUs
-        gpus_cfg = manifest.get('gpus') or {}
-        gpus = gpus_cfg.get('gpus') or []
-        bridges = gpus_cfg.get('bridges') or []
+        gpus_cfg = manifest.get("gpus") or {}
+        gpus = gpus_cfg.get("gpus") or []
+        bridges = gpus_cfg.get("bridges") or []
         dev_num = 1
-        hugepages = manifest.get('hugepages', False)
+        hugepages = manifest.get("hugepages", False)
         if hugepages:
             numa_nodes = {}
             if gpus:
                 for dev in gpus:
-                    node = numa_node_of_device(dev['slot'])
+                    node = numa_node_of_device(dev["slot"])
                     if node not in numa_nodes:
                         numa_nodes[node] = 0
                     numa_nodes[node] += 1
@@ -545,69 +572,100 @@ class DStackManager:
 
             bus_nr = 5
             for ind, (node, count) in enumerate(numa_nodes.items()):
-                cmd_args.extend([
-                    '-numa', f'node,nodeid={ind},cpus={ind * vcpu_per_node}-{(ind + 1) * vcpu_per_node - 1},memdev=mem{ind}',
-                    '-object', f'memory-backend-file,id=mem{ind},size={mem_per_node}G,mem-path=/dev/hugepages,share=on,prealloc=yes,host-nodes={node},policy=bind',
-                    '-device', f'pxb-pcie,id=pcie.node{node},bus=pcie.0,addr={0xa + ind},numa_node={ind},bus_nr={bus_nr}'
-                ])
+                cmd_args.extend(
+                    [
+                        "-numa",
+                        f"node,nodeid={ind},cpus={ind * vcpu_per_node}-{(ind + 1) * vcpu_per_node - 1},memdev=mem{ind}",
+                        "-object",
+                        f"memory-backend-file,id=mem{ind},size={mem_per_node}G,mem-path=/dev/hugepages,share=on,prealloc=yes,host-nodes={node},policy=bind",
+                        "-device",
+                        f"pxb-pcie,id=pcie.node{node},bus=pcie.0,addr={0xA + ind},numa_node={ind},bus_nr={bus_nr}",
+                    ]
+                )
                 bus_nr += count + 1
         if gpus:
-            cmd_args.extend(['-object', 'iommufd,id=iommufd0'])
+            cmd_args.extend(["-object", "iommufd,id=iommufd0"])
             if not hugepages:
                 for dev in gpus:
-                    slot = dev['slot']
-                    cmd_args.extend([
-                        '-device', f'pcie-root-port,id=pci.{dev_num},bus=pcie.0,chassis={dev_num}',
-                        '-device', f'vfio-pci,host={slot},bus=pci.{dev_num},iommufd=iommufd0',
-                    ])
+                    slot = dev["slot"]
+                    cmd_args.extend(
+                        [
+                            "-device",
+                            f"pcie-root-port,id=pci.{dev_num},bus=pcie.0,chassis={dev_num}",
+                            "-device",
+                            f"vfio-pci,host={slot},bus=pci.{dev_num},iommufd=iommufd0",
+                        ]
+                    )
                     dev_num += 1
             else:
                 for dev in gpus:
-                    slot = dev['slot']
+                    slot = dev["slot"]
                     node = numa_node_of_device(slot)
-                    cmd_args.extend([
-                        '-device', f'pcie-root-port,id=pci.{dev_num},bus=pcie.node{node},chassis={dev_num}',
-                        '-device', f'vfio-pci,host={slot},bus=pci.{dev_num},iommufd=iommufd0',
-                    ])
+                    cmd_args.extend(
+                        [
+                            "-device",
+                            f"pcie-root-port,id=pci.{dev_num},bus=pcie.node{node},chassis={dev_num}",
+                            "-device",
+                            f"vfio-pci,host={slot},bus=pci.{dev_num},iommufd=iommufd0",
+                        ]
+                    )
                     dev_num += 1
             for bridge in bridges:
-                slot = bridge['slot']
-                cmd_args.extend([
-                    '-device', f'pcie-root-port,id=pci.{dev_num},bus=pcie.0,chassis={dev_num}',
-                    '-device', f'vfio-pci,host={slot},bus=pci.{dev_num},iommufd=iommufd0',
-                ])
+                slot = bridge["slot"]
+                cmd_args.extend(
+                    [
+                        "-device",
+                        f"pcie-root-port,id=pci.{dev_num},bus=pcie.0,chassis={dev_num}",
+                        "-device",
+                        f"vfio-pci,host={slot},bus=pci.{dev_num},iommufd=iommufd0",
+                    ]
+                )
                 dev_num += 1
         # Add kernel command line
-        cmd_args.extend(['-append', img_metadata['cmdline']])
+        cmd_args.extend(["-append", img_metadata["cmdline"]])
 
         base_args = [
             self.config.qemu_path,
-            '-accel', 'kvm',
-            '-m', f'{mem_gb}G',
-            '-smp', str(vcpu_count),
-            '-cpu', 'host',
-            '-machine', 'q35,kernel_irqchip=split,confidential-guest-support=tdx,hpet=off',
-            '-object', 'tdx-guest,id=tdx',
-            '-nographic',
-            '-nodefaults',
-            '-chardev', 'stdio,id=ser0,signal=on',
-            '-serial', 'chardev:ser0',
-            '-kernel', os.path.join(image_path, img_metadata['kernel']),
-            '-initrd', os.path.join(image_path, img_metadata['initrd']),
-            '-bios', os.path.join(image_path, img_metadata['bios']),
-            '-virtfs', f'local,path={config_dir},mount_tag=host-shared,readonly=off,security_model=mapped,id=virtfs0',
-            '-device', f'vhost-vsock-pci,guest-cid={cid}',
+            "-accel",
+            "kvm",
+            "-m",
+            f"{mem_gb}G",
+            "-smp",
+            str(vcpu_count),
+            "-cpu",
+            "host",
+            "-machine",
+            "q35,kernel_irqchip=split,confidential-guest-support=tdx,hpet=off",
+            "-object",
+            "tdx-guest,id=tdx",
+            "-nographic",
+            "-nodefaults",
+            "-chardev",
+            "stdio,id=ser0,signal=on",
+            "-serial",
+            "chardev:ser0",
+            "-kernel",
+            os.path.join(image_path, img_metadata["kernel"]),
+            "-initrd",
+            os.path.join(image_path, img_metadata["initrd"]),
+            "-bios",
+            os.path.join(image_path, img_metadata["bios"]),
+            "-virtfs",
+            f"local,path={config_dir},mount_tag=host-shared,readonly=off,security_model=mapped,id=virtfs0",
+            "-device",
+            f"vhost-vsock-pci,guest-cid={cid}",
         ]
 
-        pin_numa = manifest.get('pin_numa', False)
+        pin_numa = manifest.get("pin_numa", False)
         if pin_numa:
             if gpus:
-                numa_node = numa_node_of_device(gpus[0]['slot'])
+                numa_node = numa_node_of_device(gpus[0]["slot"])
             else:
                 numa_node = 0
-            cpus = open(
-                f'/sys/devices/system/node/node{numa_node}/cpulist').read().strip()
-            base_args = ['taskset', '-c', cpus] + base_args
+            cpus = (
+                open(f"/sys/devices/system/node/node{numa_node}/cpulist").read().strip()
+            )
+            base_args = ["taskset", "-c", cpus] + base_args
         cmd = base_args + cmd_args
         print(" \n".join(cmd))
         if dry_run:
@@ -635,7 +693,7 @@ def numa_node_of_device(pci_slot):
     # Try to read NUMA node from sysfs
     numa_path = f"/sys/bus/pci/devices/{pci_slot}/numa_node"
 
-    with open(numa_path, 'r') as f:
+    with open(numa_path, "r") as f:
         numa_node = int(f.read().strip())
         return numa_node
 
@@ -644,9 +702,8 @@ def list_available_gpus() -> None:
     """List available NVIDIA GPUs."""
     try:
         # Run lspci with verbose output to get detailed information
-        result = subprocess.run(
-            ['lspci', '-vvk'], capture_output=True, text=True)
-        output_lines = result.stdout.split('\n')
+        result = subprocess.run(["lspci", "-vvk"], capture_output=True, text=True)
+        output_lines = result.stdout.split("\n")
 
         # Find all GPU entries and their details
         gpu_blocks = []
@@ -654,14 +711,16 @@ def list_available_gpus() -> None:
         in_gpu_block = False
 
         for line in output_lines:
-            if 'NVIDIA' in line and '3D controller' in line:
+            if "NVIDIA" in line and "3D controller" in line:
                 # Start of a new GPU block
                 if current_block:
                     gpu_blocks.append(current_block)
                 current_block = [line]
                 in_gpu_block = True
             elif in_gpu_block:
-                if line.strip() == '' or (line[0] != '\t' and line[0] != ' ' and len(current_block) > 1):
+                if line.strip() == "" or (
+                    line[0] != "\t" and line[0] != " " and len(current_block) > 1
+                ):
                     # End of the current block
                     gpu_blocks.append(current_block)
                     current_block = []
@@ -682,14 +741,14 @@ def list_available_gpus() -> None:
             for block in gpu_blocks:
                 # Extract device ID from the first line
                 device_id = block[0].split()[0]
-                description = block[0].split(':', 2)[2].strip()
+                description = block[0].split(":", 2)[2].strip()
 
                 # Check if GPU is in use by examining Control line and Latency
                 in_use = False
                 for line in block:
-                    if 'Control:' in line and 'I/O+' in line and 'BusMaster+' in line:
+                    if "Control:" in line and "I/O+" in line and "BusMaster+" in line:
                         in_use = True
-                    elif 'Latency:' in line:
+                    elif "Latency:" in line:
                         in_use = True
 
                 status = "Yes" if in_use else "No"
@@ -701,8 +760,7 @@ def list_available_gpus() -> None:
 
 
 def start_server(dir: str, kp_port: int):
-    config = host_api.ServerConfig(
-        vm_dir=dir, kp_address="127.0.0.1", kp_port=kp_port)
+    config = host_api.ServerConfig(vm_dir=dir, kp_address="127.0.0.1", kp_port=kp_port)
     api, host_port = host_api.create_http_server(config)
     print(f"Starting HTTP server on localhost:{host_port}")
     thread = threading.Thread(target=api.serve_forever, daemon=True)
@@ -722,12 +780,12 @@ def tag_vfio():
         # Use a more structured approach to detect devices
         devices = detect_nvidia_devices()
 
-        if not devices['gpus'] and not devices['switches']:
+        if not devices["gpus"] and not devices["switches"]:
             logging.error("No NVIDIA GPUs or NVSwitches found. Exiting.")
             return
 
-        ngpu = len(devices['gpus'])
-        nsw = len(devices['switches'])
+        ngpu = len(devices["gpus"])
+        nsw = len(devices["switches"])
 
         logging.info(f"Found {ngpu} GPU(s)")
         logging.info(f"Found {nsw} NVSwitch(es)")
@@ -744,7 +802,7 @@ def tag_vfio():
         for device_type, device_list in devices.items():
             device_name = "GPU" if device_type == "gpus" else "NVSwitch"
             for device in device_list:
-                dev_id = device['dev_id']
+                dev_id = device["dev_id"]
                 if dev_id not in unique_dev_ids:
                     unique_dev_ids[dev_id] = device_name
                 # If the device ID is already in the dict but with a different type,
@@ -768,34 +826,32 @@ def detect_nvidia_devices():
         dict: Dictionary with 'gpus' and 'switches' keys, each containing a list of
               dictionaries with 'dev_id' for each device.
     """
-    devices = {
-        'gpus': [],
-        'switches': []
-    }
+    devices = {"gpus": [], "switches": []}
 
     try:
         # Run lspci once and parse the output
-        lspci_output = subprocess.check_output(
-            "lspci -d 10de: -nn",
-            shell=True, text=True
-        ).strip().split('\n')
+        lspci_output = (
+            subprocess.check_output("lspci -d 10de: -nn", shell=True, text=True)
+            .strip()
+            .split("\n")
+        )
 
         for line in lspci_output:
             if not line:
                 continue
 
             # Extract Device ID
-            dev_id_match = re.search(r'\[10de:([0-9A-Fa-f]+)\]', line)
+            dev_id_match = re.search(r"\[10de:([0-9A-Fa-f]+)\]", line)
             if not dev_id_match:
                 continue
 
             dev_id = dev_id_match.group(1)
 
             # Categorize device
-            if '3D controller' in line:
-                devices['gpus'].append({'dev_id': dev_id})
-            elif 'Bridge' in line:
-                devices['switches'].append({'dev_id': dev_id})
+            if "3D controller" in line:
+                devices["gpus"].append({"dev_id": dev_id})
+            elif "Bridge" in line:
+                devices["switches"].append({"dev_id": dev_id})
 
     except subprocess.CalledProcessError as e:
         logging.error(f"Failed to detect NVIDIA devices: {e}")
@@ -863,42 +919,42 @@ def write_to_sysfs(path, value):
     Raises:
         IOError: If the write fails
     """
-    with open(path, 'w') as f:
+    with open(path, "w") as f:
         f.write(value)
 
 
 def get_qemu_version():
     """
     Get QEMU version as a tuple (major, minor, patch).
-    
+
     Returns:
         tuple: Version tuple (major, minor, patch) or None if version cannot be determined
     """
     try:
         config = DStackConfig.load()
         qemu_path = config.qemu_path
-        
+
         # Try to get QEMU version
         result = subprocess.run(
-            [qemu_path, '--version'],
-            capture_output=True, text=True, check=True
+            [qemu_path, "--version"], capture_output=True, text=True, check=True
         )
-        
+
         # Parse version from output like "QEMU emulator version 9.2.1"
         import re
-        version_match = re.search(r'version (\d+)\.(\d+)\.(\d+)', result.stdout)
+
+        version_match = re.search(r"version (\d+)\.(\d+)\.(\d+)", result.stdout)
         if version_match:
             major, minor, patch = map(int, version_match.groups())
             return (major, minor, patch)
         else:
             logger.warning("Could not parse QEMU version from output")
             return None
-            
+
     except subprocess.CalledProcessError as e:
         logger.error(f"Failed to get QEMU version: {e}")
         return None
     except FileNotFoundError:
-        logger.error(f"QEMU executable not found")
+        logger.error("QEMU executable not found")
         return None
     except Exception as e:
         logger.error(f"Unexpected error getting QEMU version: {e}")
@@ -906,76 +962,97 @@ def get_qemu_version():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='DStack VM Management Tool')
-    subparsers = parser.add_subparsers(dest='command', help='Commands')
+    parser = argparse.ArgumentParser(description="DStack VM Management Tool")
+    subparsers = parser.add_subparsers(dest="command", help="Commands")
 
     # Setup command
-    setup_parser = subparsers.add_parser('new', help='Setup a new instance')
-    setup_parser.add_argument('compose_file', type=str,
-                              help='Docker compose file')
-    setup_parser.add_argument('-o', '--dir', type=str, help='Work directory')
-    setup_parser.add_argument('-i', '--image', type=str, help='VM image path')
+    setup_parser = subparsers.add_parser("new", help="Setup a new instance")
+    setup_parser.add_argument("compose_file", type=str, help="Docker compose file")
+    setup_parser.add_argument("-o", "--dir", type=str, help="Work directory")
+    setup_parser.add_argument("-i", "--image", type=str, help="VM image path")
     setup_parser.add_argument(
-        '-c', '--vcpus', type=int, default=1, help='Number of vCPUs')
+        "-c", "--vcpus", type=int, default=1, help="Number of vCPUs"
+    )
     setup_parser.add_argument(
-        '-m', '--memory', type=str, default='2G', help='Memory size (e.g., 1G, 512M)')
-    setup_parser.add_argument('-d', '--disk', type=str,
-                              default='20G', help='Disk size (e.g., 20G)')
-    setup_parser.add_argument('-g', '--gpu', type=str,
-                              action='append', help='GPU device')
-    setup_parser.add_argument('-p', '--port', action='append', type=str,
-                              help='Port mapping in format: protocol[:address]:from:to')
-    setup_parser.add_argument('--local-key-provider', '--lkp',
-                              action='store_true', help='Enable local key provider')
+        "-m", "--memory", type=str, default="2G", help="Memory size (e.g., 1G, 512M)"
+    )
     setup_parser.add_argument(
-        '--init-script', type=str, help='Init script path')
+        "-d", "--disk", type=str, default="20G", help="Disk size (e.g., 20G)"
+    )
     setup_parser.add_argument(
-        '--pre-launch-script', type=str, help='Pre-launch script path')
+        "-g", "--gpu", type=str, action="append", help="GPU device"
+    )
     setup_parser.add_argument(
-        '--env-file', type=str, help='Path to .env file to embed into vmdir/shared/user-config.json')
+        "-p",
+        "--port",
+        action="append",
+        type=str,
+        help="Port mapping in format: protocol[:address]:from:to",
+    )
     setup_parser.add_argument(
-        '--pin-numa', action='store_true', help='Pin vCPUs to NUMA node')
+        "--local-key-provider",
+        "--lkp",
+        action="store_true",
+        help="Enable local key provider",
+    )
+    setup_parser.add_argument("--init-script", type=str, help="Init script path")
     setup_parser.add_argument(
-        '--hugepages', action='store_true', help='Enable hugepages')
+        "--pre-launch-script", type=str, help="Pre-launch script path"
+    )
+    setup_parser.add_argument(
+        "--env-file",
+        type=str,
+        help="Path to .env file to embed into vmdir/shared/user-config.json",
+    )
+    setup_parser.add_argument(
+        "--pin-numa", action="store_true", help="Pin vCPUs to NUMA node"
+    )
+    setup_parser.add_argument(
+        "--hugepages", action="store_true", help="Enable hugepages"
+    )
 
     # Start command
-    start_parser = subparsers.add_parser('run', help='Start an instance')
-    start_parser.add_argument('dir', type=str, help='Work directory')
-    start_parser.add_argument('--imgdir', type=str, help='The image directory')
+    start_parser = subparsers.add_parser("run", help="Start an instance")
+    start_parser.add_argument("dir", type=str, help="Work directory")
+    start_parser.add_argument("--imgdir", type=str, help="The image directory")
     start_parser.add_argument(
-        '--kp-port', type=int, default=3443, help='The key provider listening port')
+        "--kp-port", type=int, default=3443, help="The key provider listening port"
+    )
     start_parser.add_argument(
-        '--dry-run', action='store_true', help='Run in dry run mode')
+        "--dry-run", action="store_true", help="Run in dry run mode"
+    )
 
     # List Gpus command
-    subparsers.add_parser('lsgpu', help='List available GPUs')
+    subparsers.add_parser("lsgpu", help="List available GPUs")
 
     # Tag VFIO command
     subparsers.add_parser(
-        'tag-vfio', help='Tag NVIDIA GPUs and NVSwitches for VFIO passthrough')
+        "tag-vfio", help="Tag NVIDIA GPUs and NVSwitches for VFIO passthrough"
+    )
 
     # Run the host server only
-    serve_parser = subparsers.add_parser(
-        'serve', help='Run the host server only')
-    serve_parser.add_argument('dir', type=str, help='Work directory')
+    serve_parser = subparsers.add_parser("serve", help="Run the host server only")
+    serve_parser.add_argument("dir", type=str, help="Work directory")
     serve_parser.add_argument(
-        '--kp-port', type=int, default=3443, help='The key provider listening port')
+        "--kp-port", type=int, default=3443, help="The key provider listening port"
+    )
 
     args = parser.parse_args()
 
-    if args.command == 'new':
+    if args.command == "new":
         manager = DStackManager()
         manager.setup_instance(args)
-    elif args.command == 'run':
+    elif args.command == "run":
         manager = DStackManager()
         thread = start_server(args.dir, args.kp_port)
-        manager.run_instance(args.dir, thread.host_port,
-                             imgdir=args.imgdir, dry_run=args.dry_run)
-    elif args.command == 'lsgpu':
+        manager.run_instance(
+            args.dir, thread.host_port, imgdir=args.imgdir, dry_run=args.dry_run
+        )
+    elif args.command == "lsgpu":
         list_available_gpus()
-    elif args.command == 'tag-vfio':
+    elif args.command == "tag-vfio":
         tag_vfio()
-    elif args.command == 'serve':
+    elif args.command == "serve":
         thread = start_server(args.dir, args.kp_port)
         gen_vm_config(args.dir, thread.host_port)
         thread.join()
@@ -983,5 +1060,5 @@ def main():
         parser.print_help()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
