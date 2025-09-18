@@ -125,6 +125,21 @@ def update_guest_config(config_file: str, data: Dict):
         json.dump(config, f, indent=4)
 
 
+class QemuConfig:
+    def __init__(self):
+        self.single_pass_add_pages = False
+        self.pic = True
+        self.pci_hole64_size = 0x100000000000
+        self.hotplug_off = True
+
+        qemu_version = get_qemu_version()
+        if qemu_version:
+            if (8, 0, 0) <= qemu_version <= (9, 0, 0):
+                self.single_pass_add_pages = True
+            if qemu_version >= (9, 0, 0):
+                self.pic = False
+
+
 def gen_vm_config(vm_dir, host_port, manifest=None, os_image_hash=None):
     shared_dir = os.path.join(vm_dir, 'shared')
     for filename in ['config.json', '.sys-config.json']:
@@ -134,11 +149,24 @@ def gen_vm_config(vm_dir, host_port, manifest=None, os_image_hash=None):
             "host_vsock_port": host_port
         })
         if manifest:
+            # Calculate GPU and NVSwitch counts from manifest
+            gpus_cfg = manifest.get('gpus') or {}
+            num_gpus = len(gpus_cfg.get('gpus') or [])
+            num_nvswitches = len(gpus_cfg.get('bridges') or [])
+
+            qemu_cfg = QemuConfig()
             update_guest_config(config_file, {
                 "vm_config": json.dumps({
                     "os_image_hash": os_image_hash,
                     "cpu_count": manifest['vcpu'],
-                    "memory_size": manifest['memory'] * 1024 * 1024
+                    "memory_size": manifest['memory'] * 1024 * 1024,
+                    "qemu_single_pass_add_pages": qemu_cfg.single_pass_add_pages,
+                    "pic": qemu_cfg.pic,
+                    "pci_hole64_size": qemu_cfg.pci_hole64_size,
+                    "num_gpus": num_gpus,
+                    "num_nvswitches": num_nvswitches,
+                    "hugepages": False,
+                    "hotplug_off": qemu_cfg.hotplug_off,
                 })
             })
 
@@ -466,6 +494,17 @@ class DStackManager:
                 f"Unsupported rootfs image format: {rootfs_image}")
         cmd_args.extend(['-drive', f'file={vda},if=none,id=virtio-disk1'])
         cmd_args.extend(['-device', 'virtio-blk-pci,drive=virtio-disk1'])
+        qemu_cfg = QemuConfig()
+        if qemu_cfg.hotplug_off:
+            cmd_args.extend([
+                '-global',
+                'ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off',
+            ])
+        if qemu_cfg.pci_hole64_size > 0:
+            cmd_args.extend([
+                '-global',
+                f'q35-pcihost.pci-hole64-size=0x{qemu_cfg.pci_hole64_size:x}',
+            ])
 
         # Add network configuration
         port_args = []
@@ -826,6 +865,44 @@ def write_to_sysfs(path, value):
     """
     with open(path, 'w') as f:
         f.write(value)
+
+
+def get_qemu_version():
+    """
+    Get QEMU version as a tuple (major, minor, patch).
+    
+    Returns:
+        tuple: Version tuple (major, minor, patch) or None if version cannot be determined
+    """
+    try:
+        config = DStackConfig.load()
+        qemu_path = config.qemu_path
+        
+        # Try to get QEMU version
+        result = subprocess.run(
+            [qemu_path, '--version'],
+            capture_output=True, text=True, check=True
+        )
+        
+        # Parse version from output like "QEMU emulator version 9.2.1"
+        import re
+        version_match = re.search(r'version (\d+)\.(\d+)\.(\d+)', result.stdout)
+        if version_match:
+            major, minor, patch = map(int, version_match.groups())
+            return (major, minor, patch)
+        else:
+            logger.warning("Could not parse QEMU version from output")
+            return None
+            
+    except subprocess.CalledProcessError as e:
+        logger.error(f"Failed to get QEMU version: {e}")
+        return None
+    except FileNotFoundError:
+        logger.error(f"QEMU executable not found")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected error getting QEMU version: {e}")
+        return None
 
 
 def main():
