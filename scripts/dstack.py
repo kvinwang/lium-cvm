@@ -126,6 +126,7 @@ class QemuConfig:
     def __init__(self):
         self.single_pass_add_pages = False
         self.pic = True
+        self.smm = False
         self.pci_hole64_size = 0x100000000000
         self.hotplug_off = True
 
@@ -160,6 +161,7 @@ def gen_vm_config(vm_dir, host_port, manifest=None, os_image_hash=None):
                 {
                     "vm_config": json.dumps(
                         {
+                            "spec_version": 1,
                             "os_image_hash": os_image_hash,
                             "cpu_count": manifest["vcpu"],
                             "memory_size": manifest["memory"] * 1024 * 1024,
@@ -624,6 +626,12 @@ class DStackManager:
         # Add kernel command line
         cmd_args.extend(["-append", img_metadata["cmdline"]])
 
+        machine = "q35,kernel_irqchip=split,confidential-guest-support=tdx,hpet=off"
+        if qemu_cfg.smm:
+            machine += ",smm=on"
+        else:
+            machine += ",smm=off"
+
         base_args = [
             self.config.qemu_path,
             "-accel",
@@ -635,7 +643,7 @@ class DStackManager:
             "-cpu",
             "host",
             "-machine",
-            "q35,kernel_irqchip=split,confidential-guest-support=tdx,hpet=off",
+            machine,
             "-object",
             "tdx-guest,id=tdx",
             "-nographic",
