@@ -156,6 +156,7 @@ def gen_vm_config(vm_dir, host_port, manifest=None, os_image_hash=None):
             num_nvswitches = len(gpus_cfg.get("bridges") or [])
 
             qemu_cfg = QemuConfig()
+            qemu_version_str = get_qemu_version_string()
             update_guest_config(
                 config_file,
                 {
@@ -172,6 +173,8 @@ def gen_vm_config(vm_dir, host_port, manifest=None, os_image_hash=None):
                             "num_nvswitches": num_nvswitches,
                             "hugepages": False,
                             "hotplug_off": qemu_cfg.hotplug_off,
+                            "qemu_version": qemu_version_str,
+                            "image": manifest.get("image"),
                         }
                     )
                 },
@@ -503,7 +506,7 @@ class DStackManager:
             cmd_args.extend(
                 [
                     "-drive",
-                    f"file={rootfs_image},if=none,id=virtio-disk0,format=raw",
+                    f"file={rootfs_image},if=none,id=virtio-disk0,format=raw,readonly=on",
                     "-device",
                     "virtio-blk-pci,drive=virtio-disk0",
                 ]
@@ -931,7 +934,96 @@ def write_to_sysfs(path, value):
         f.write(value)
 
 
-def get_qemu_version():
+def detect_qemu_version(qemu_path: str) -> Optional[str]:
+    """
+    Detect QEMU version by running qemu --version command.
+    
+    Args:
+        qemu_path: Path to the QEMU executable
+        
+    Returns:
+        str: QEMU version string (e.g., "8.2.2") or None if detection fails
+    """
+    try:
+        result = subprocess.run(
+            [qemu_path, "--version"], 
+            capture_output=True, 
+            text=True, 
+            check=True
+        )
+        
+        if not result.returncode == 0:
+            logger.error(f"QEMU version command failed with status: {result.returncode}")
+            return None
+            
+        version_output = result.stdout
+        return parse_qemu_version_from_output(version_output)
+        
+    except subprocess.CalledProcessError as e:
+        logger.error(f"Failed to execute qemu --version: {e}")
+        return None
+    except FileNotFoundError:
+        logger.error(f"QEMU executable not found at path: {qemu_path}")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected error getting QEMU version: {e}")
+        return None
+
+
+def parse_qemu_version_from_output(output: str) -> Optional[str]:
+    """
+    Parse QEMU version from command output.
+    
+    Handles various output formats like:
+    - "QEMU emulator version 8.2.2 (Debian 2:8.2.2+ds-0ubuntu1.4+tdx1.0)"
+    - "QEMU emulator version 9.1.0"
+    
+    Args:
+        output: Raw output from qemu --version command
+        
+    Returns:
+        str: Clean version string (e.g., "8.2.2") or None if parsing fails
+    """
+    if not output:
+        return None
+        
+    # Get the first line of output
+    first_line = output.strip().split('\n')[0] if output.strip() else ""
+    if not first_line:
+        return None
+        
+    # Split into words for analysis
+    words = first_line.split()
+    
+    # First try: Look for "version" keyword and get the next word (only if it looks like a version)
+    try:
+        version_idx = words.index("version")
+        if version_idx + 1 < len(words):
+            next_word = words[version_idx + 1]
+            # Only use the word after "version" if it looks like a version number
+            if (next_word and 
+                next_word[0].isdigit() and 
+                ('.' in next_word or next_word.replace('-', '').isdigit())):
+                # Extract just the version number (e.g., "8.2.2" from "8.2.2+ds-0ubuntu1.4+tdx1.0")
+                clean_version = next_word.split('+')[0]
+                return clean_version
+    except (ValueError, IndexError):
+        pass
+    
+    # Fallback: find first word that looks like a version number
+    for word in words:
+        if (word and 
+            word[0].isdigit() and 
+            ('.' in word or word.replace('-', '').isdigit())):
+            # Extract just the version number
+            clean_version = word.split('+')[0]
+            return clean_version
+    
+    logger.warning(f"Could not parse QEMU version from output: {output}")
+    return None
+
+
+def get_qemu_version() -> Optional[tuple]:
     """
     Get QEMU version as a tuple (major, minor, patch).
 
@@ -941,31 +1033,44 @@ def get_qemu_version():
     try:
         config = DStackConfig.load()
         qemu_path = config.qemu_path
-
-        # Try to get QEMU version
-        result = subprocess.run(
-            [qemu_path, "--version"], capture_output=True, text=True, check=True
-        )
-
-        # Parse version from output like "QEMU emulator version 9.2.1"
-        import re
-
-        version_match = re.search(r"version (\d+)\.(\d+)\.(\d+)", result.stdout)
-        if version_match:
-            major, minor, patch = map(int, version_match.groups())
-            return (major, minor, patch)
-        else:
-            logger.warning("Could not parse QEMU version from output")
+        
+        version_str = detect_qemu_version(qemu_path)
+        if not version_str:
             return None
-
-    except subprocess.CalledProcessError as e:
-        logger.error(f"Failed to get QEMU version: {e}")
-        return None
-    except FileNotFoundError:
-        logger.error("QEMU executable not found")
-        return None
+            
+        # Parse version string into tuple
+        version_parts = version_str.split('.')
+        if len(version_parts) >= 2:
+            try:
+                major = int(version_parts[0])
+                minor = int(version_parts[1])
+                patch = int(version_parts[2]) if len(version_parts) > 2 else 0
+                return (major, minor, patch)
+            except ValueError:
+                logger.warning(f"Could not parse version parts from: {version_str}")
+                return None
+        else:
+            logger.warning(f"Invalid version format: {version_str}")
+            return None
+            
     except Exception as e:
         logger.error(f"Unexpected error getting QEMU version: {e}")
+        return None
+
+
+def get_qemu_version_string() -> Optional[str]:
+    """
+    Get QEMU version as a string.
+    
+    Returns:
+        str: QEMU version string (e.g., "8.2.2") or None if version cannot be determined
+    """
+    try:
+        config = DStackConfig.load()
+        qemu_path = config.qemu_path
+        return detect_qemu_version(qemu_path)
+    except Exception as e:
+        logger.error(f"Unexpected error getting QEMU version string: {e}")
         return None
 
 
